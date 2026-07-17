@@ -341,13 +341,15 @@ export async function renderStockImage(
     CANVAS_WIDTH / 2,
     footerY + 54,
   );
+  ctx.textAlign = "right";
   ctx.fillStyle = "rgba(159, 216, 194, 0.6)";
   ctx.font = `13px "${FONT_FAMILY_BODY}"`;
   ctx.fillText(
     formatIraqTimestamp(new Date()),
-    CANVAS_WIDTH / 2,
-    footerY + 76,
+    CANVAS_WIDTH - PADDING,
+    totalHeight - 20,
   );
+  ctx.textAlign = "center";
 
   // Semi-transparent watermark at the very bottom of the image.
   ctx.globalAlpha = 0.28;
