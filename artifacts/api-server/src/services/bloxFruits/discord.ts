@@ -4,14 +4,83 @@ import { getDiscordClient } from "./discordClient";
 import { renderStockImage } from "./renderStockImage";
 import type { BloxFruitsDealer, BloxFruitsDealerStock } from "./types";
 
-// Display labels shown above the rendered stock image. Fruit names, prices,
-// and rarities are intentionally left untouched per product requirements.
-const DEALER_UPDATE_CAPTIONS: Record<BloxFruitsDealer, string> = {
-  normal: "👒 **Normal stock** / <@&1527023154994614332> ",
-  mirage: "👒 **Mirage stock** /<@&1527023237379133552> ",
+// Role IDs that trigger the stock/mirage announcements.
+const DEALER_ROLE_IDS: Record<BloxFruitsDealer, string> = {
+  normal: "1527023154994614332",
+  mirage: "1527023237379133552",
 };
 
-const STOCK_REPLY_CAPTION = "**Current Stock**";
+const DEALER_LABELS: Record<BloxFruitsDealer, string> = {
+  normal: "Normal Stock",
+  mirage: "Mirage Stock",
+};
+
+// Fruits that have a dedicated role mention. Any fruit NOT in this map is silently ignored.
+// Keys must be lowercase for case-insensitive matching.
+const FRUIT_ROLE_MAP: Record<string, string> = {
+  quake:    "1526930360930140231",
+  love:     "1526930313899540481",
+  spider:   "1526930271285280949",
+  sound:    "1526930232630575206",
+  phoenix:  "1526930199147577425",
+  creation: "1526930156738838728",
+  blizzard: "1526930116964384899",
+  buddha:   "1526930079249203282",
+  portal:   "1526930042595315862",
+  shadow:   "1526930003181441044",
+  spirit:   "1526929963360456755",
+  mammoth:  "1526929875959808010",
+  gravity:  "1526929833530097715",
+  "t-rex":  "1526929797933174874",
+  pain:     "1526929759475466271",
+  dough:    "1526929724797091890",
+  venom:    "1526929685722959973",
+  lightning:"1526929653183287388",
+  tiger:    "1526929622049230858",
+  gas:      "1526929594001657916",
+  yeti:     "1526929562888568842",
+  control:  "1526929531833815140",
+  kitsune:  "1526929495033118832",
+};
+
+/**
+ * Returns role mention strings for every fruit in stock that has a mapped role.
+ * Fruits without a mapping are ignored.
+ */
+function fruitRoleMentions(items: { name: string }[]): string[] {
+  return items
+    .map((item) => {
+      const roleId = FRUIT_ROLE_MAP[item.name.toLowerCase()];
+      return roleId ? `<@&${roleId}>` : null;
+    })
+    .filter((mention): mention is string => mention !== null);
+}
+
+/**
+ * Builds the message content string for a stock update post.
+ *
+ * Line 1: <Label> / <@&DEALER_ROLE> / <t:RESET_TIMESTAMP:R>
+ * Line 2 (only if matching fruits): -# ( fruit mention ) Like : <@&R1> / <@&R2>
+ */
+function buildStockMessage(stock: BloxFruitsDealerStock): string {
+  const dealerRole = `<@&${DEALER_ROLE_IDS[stock.dealer]}>`;
+  const label = DEALER_LABELS[stock.dealer];
+
+  const timestampPart =
+    stock.countdownSeconds != null
+      ? ` / <t:${Math.floor(Date.now() / 1000) + stock.countdownSeconds}:R>`
+      : "";
+
+  const line1 = `${label} / ${dealerRole}${timestampPart}`;
+
+  const roleMentions = fruitRoleMentions(stock.items);
+  if (roleMentions.length === 0) {
+    return line1;
+  }
+
+  const line2 = `-# ( fruit mention ) Like : ${roleMentions.join(" / ")}`;
+  return `${line1}\n${line2}`;
+}
 
 export async function postStockUpdate(
   channelId: string,
@@ -30,10 +99,9 @@ export async function postStockUpdate(
     name: `blox-fruits-${stock.dealer}-stock.png`,
   });
 
-  await channel.send({
-    content: DEALER_UPDATE_CAPTIONS[stock.dealer],
-    files: [attachment],
-  });
+  const content = buildStockMessage(stock);
+
+  await channel.send({ content, files: [attachment] });
 
   logger.info(
     { dealer: stock.dealer, channelId, items: stock.items.length },
@@ -41,4 +109,4 @@ export async function postStockUpdate(
   );
 }
 
-export { STOCK_REPLY_CAPTION };
+export const STOCK_REPLY_CAPTION = "**Current Stock**";
