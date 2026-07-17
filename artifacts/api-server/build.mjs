@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
 import esbuildPluginPino from "esbuild-plugin-pino";
-import { rm } from "node:fs/promises";
+import { rm, cp } from "node:fs/promises";
 
 // Plugins (e.g. 'esbuild-plugin-pino') may use `require` to resolve dependencies
 globalThis.require = createRequire(import.meta.url);
@@ -33,6 +33,7 @@ async function buildAll() {
       "better-sqlite3",
       "sqlite3",
       "canvas",
+      "@napi-rs/canvas",
       "bcrypt",
       "argon2",
       "fsevents",
@@ -117,6 +118,15 @@ globalThis.__filename = __bannerUrl.fileURLToPath(import.meta.url);
 globalThis.__dirname = __bannerPath.dirname(globalThis.__filename);
     `,
     },
+  });
+
+  // Static assets (fonts, images) referenced at runtime via __dirname-relative
+  // paths are not picked up by esbuild's bundler, so copy them alongside the
+  // compiled output.
+  const assetsSrc = path.resolve(artifactDir, "src/assets");
+  const assetsDest = path.resolve(distDir, "assets");
+  await cp(assetsSrc, assetsDest, { recursive: true }).catch((err) => {
+    if (err.code !== "ENOENT") throw err;
   });
 }
 

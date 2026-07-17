@@ -1,0 +1,2 @@
+- [Blox Fruits stock bot](blox-fruits-stock-bot.md) — no official stock API; scrapes a fan site, posts stock as a rendered image via a Discord Gateway bot, dedupes with a DB signature per dealer.
+- [Canvas font sourcing](canvas-font-sourcing.md) — Google Fonts' repo often only has variable fonts; need families with real static Bold/Regular files for node-canvas libs.
