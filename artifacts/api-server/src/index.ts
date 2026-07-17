@@ -24,18 +24,5 @@ app.listen(port, (err) => {
 
   logger.info({ port }, "Server listening");
 
-  // Only hold a live Discord Gateway connection in the published deployment.
-  // The dev workspace and the production deployment share the same
-  // DISCORD_BOT_TOKEN, so if both connected at once, Discord would deliver
-  // every event to both processes -- causing duplicate !stock replies and
-  // duplicate stock posts. Running the bot only under NODE_ENV=production
-  // (set by artifact.toml's [services.production.run.env]) keeps exactly
-  // one instance logged in at a time.
-  if (process.env["NODE_ENV"] === "production") {
-    startBloxFruitsStockBot();
-  } else {
-    logger.info(
-      "Blox Fruits stock bot disabled in this environment (NODE_ENV != production) -- the published deployment holds the live Discord connection",
-    );
-  }
+  startBloxFruitsStockBot();
 });

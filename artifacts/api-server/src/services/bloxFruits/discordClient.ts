@@ -1,4 +1,4 @@
-import { Client, GatewayIntentBits, Partials } from "discord.js";
+import { ActivityType, Client, GatewayIntentBits, Partials } from "discord.js";
 import { logger } from "../../lib/logger";
 
 let client: Client | undefined;
@@ -29,12 +29,16 @@ export function getDiscordClient(botToken: string): Promise<Client> {
   });
 
   readyPromise = new Promise((resolve, reject) => {
-    client!.once("clientReady", () => {
+    client!.once("clientReady", (readyClient) => {
+      readyClient.user.setPresence({
+        activities: [{ name: "FR9 MADE", type: ActivityType.Custom }],
+        status: "online",
+      });
       logger.info(
-        { user: client!.user?.tag },
+        { user: readyClient.user.tag },
         "Discord bot connected to the Gateway",
       );
-      resolve(client!);
+      resolve(readyClient);
     });
     client!.once("error", (err) => {
       logger.error({ err }, "Discord client error");
