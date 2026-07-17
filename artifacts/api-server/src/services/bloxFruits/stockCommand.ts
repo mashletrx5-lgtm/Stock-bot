@@ -2,11 +2,13 @@ import { db, bloxFruitsStockStateTable } from "@workspace/db";
 import { AttachmentBuilder, type Client } from "discord.js";
 import { logger } from "../../lib/logger";
 import { getDiscordClient } from "./discordClient";
-import { STOCK_REPLY_CAPTION } from "./discord";
+import { STOCK_REPLY_CAPTION, postStockUpdate } from "./discord";
 import { renderStockImage } from "./renderStockImage";
 import type { BloxFruitsDealer, BloxFruitsDealerStock } from "./types";
 
 const COMMAND = "!stock";
+const REPOST_COMMAND = "!post.again";
+const REPOST_ALLOWED_USER_ID = "1272854504462618659";
 
 const DEALER_ORDER: BloxFruitsDealer[] = ["normal", "mirage"];
 
@@ -27,56 +29,102 @@ async function loadCachedStock(): Promise<BloxFruitsDealerStock[]> {
   );
 }
 
-function registerListener(client: Client, commandChannelId: string): void {
+function registerListener(
+  client: Client,
+  botToken: string,
+  commandChannelId: string,
+  channelIdByDealer: Record<BloxFruitsDealer, string>,
+): void {
   client.on("messageCreate", (message) => {
     void (async () => {
       if (message.author.bot) return;
       if (message.channelId !== commandChannelId) return;
-      if (message.content.trim().toLowerCase() !== COMMAND) return;
 
-      const dealers = await loadCachedStock();
+      const content = message.content.trim().toLowerCase();
 
-      if (dealers.length === 0) {
-        await message.reply(
-          "لا يوجد مخزون متوفر حالياً، حاول مرة أخرى بعد قليل.",
+      // ── !stock ──────────────────────────────────────────────────────────
+      if (content === COMMAND) {
+        const dealers = await loadCachedStock();
+
+        if (dealers.length === 0) {
+          await message.reply(
+            "لا يوجد مخزون متوفر حالياً، حاول مرة أخرى بعد قليل.",
+          );
+          return;
+        }
+
+        const imageBuffer = await renderStockImage(dealers);
+        const attachment = new AttachmentBuilder(imageBuffer, {
+          name: "blox-fruits-stock.png",
+        });
+
+        await message.reply({
+          content: STOCK_REPLY_CAPTION,
+          files: [attachment],
+        });
+
+        logger.info(
+          { requestedBy: message.author.id },
+          "Replied to !stock command",
         );
-        return;
       }
 
-      const imageBuffer = await renderStockImage(dealers);
-      const attachment = new AttachmentBuilder(imageBuffer, {
-        name: "blox-fruits-stock.png",
-      });
+      // ── !post.again ──────────────────────────────────────────────────────
+      if (content === REPOST_COMMAND) {
+        if (message.author.id !== REPOST_ALLOWED_USER_ID) {
+          await message.reply("ليس لديك صلاحية استخدام هذا الأمر.");
+          logger.warn(
+            { userId: message.author.id },
+            "Unauthorised !post.again attempt",
+          );
+          return;
+        }
 
-      await message.reply({
-        content: STOCK_REPLY_CAPTION,
-        files: [attachment],
-      });
+        const dealers = await loadCachedStock();
 
-      logger.info(
-        { requestedBy: message.author.id },
-        "Replied to !stock command",
-      );
+        if (dealers.length === 0) {
+          await message.reply(
+            "لا يوجد مخزون مخزّن حالياً، لا يمكن إعادة النشر.",
+          );
+          return;
+        }
+
+        for (const dealer of dealers) {
+          const channelId = channelIdByDealer[dealer.dealer];
+          await postStockUpdate(channelId, botToken, dealer);
+        }
+
+        await message.reply("✅ تمت إعادة نشر المخزون الحالي.");
+
+        logger.info(
+          { requestedBy: message.author.id },
+          "Reposted current stock via !post.again",
+        );
+      }
     })().catch((err) => {
-      logger.error({ err }, "Failed to handle !stock command");
+      logger.error({ err }, "Failed to handle stock command");
     });
   });
 
-  logger.info({ commandChannelId }, "Registered !stock command listener");
+  logger.info(
+    { commandChannelId },
+    "Registered !stock and !post.again command listeners",
+  );
 }
 
 export function registerStockCommand(
   botToken: string,
   commandChannelId: string,
+  channelIdByDealer: Record<BloxFruitsDealer, string>,
 ): void {
   getDiscordClient(botToken)
     .then((client) => {
-      registerListener(client, commandChannelId);
+      registerListener(client, botToken, commandChannelId, channelIdByDealer);
     })
     .catch((err) => {
       logger.error(
         { err },
-        "Could not register !stock command -- Discord Gateway connection failed",
+        "Could not register stock commands -- Discord Gateway connection failed",
       );
     });
 }

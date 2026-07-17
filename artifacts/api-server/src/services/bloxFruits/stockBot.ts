@@ -78,7 +78,7 @@ export function startBloxFruitsStockBot(): void {
     mirage: mirageChannelId,
   };
 
-  registerStockCommand(botToken, commandChannelId);
+  registerStockCommand(botToken, commandChannelId, channelIdByDealer);
 
   logger.info(
     { pollIntervalMs: POLL_INTERVAL_MS },
