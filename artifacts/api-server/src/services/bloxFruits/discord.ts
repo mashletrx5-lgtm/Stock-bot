@@ -78,7 +78,7 @@ function buildStockMessage(stock: BloxFruitsDealerStock): string {
     return line1;
   }
 
-  const line2 = `-# ( fruit mention ) Like : ${roleMentions.join(" / ")}`;
+  const line2 = `-# ${roleMentions.join(" / ")}`;
   return `${line1}\n${line2}`;
 }
 

@@ -3,6 +3,7 @@ import { AttachmentBuilder, type Client } from "discord.js";
 import { logger } from "../../lib/logger";
 import { getDiscordClient } from "./discordClient";
 import { STOCK_REPLY_CAPTION, postStockUpdate } from "./discord";
+import { fetchBloxFruitsStock } from "./scrapeStock";
 import { renderStockImage } from "./renderStockImage";
 import type { BloxFruitsDealer, BloxFruitsDealerStock } from "./types";
 
@@ -80,18 +81,32 @@ function registerListener(
           return;
         }
 
-        const dealers = await loadCachedStock();
+        // Load cached items and live countdown in parallel.
+        // Items come from the DB (no new stock data fetched).
+        // Countdown comes from a live scrape so the <t:…:R> timestamp is accurate.
+        const [cachedDealers, liveStock] = await Promise.all([
+          loadCachedStock(),
+          fetchBloxFruitsStock().catch(() => [] as BloxFruitsDealerStock[]),
+        ]);
 
-        if (dealers.length === 0) {
+        if (cachedDealers.length === 0) {
           await message.reply(
             "لا يوجد مخزون مخزّن حالياً، لا يمكن إعادة النشر.",
           );
           return;
         }
 
-        for (const dealer of dealers) {
+        const liveCountdownByDealer = new Map(
+          liveStock.map((d) => [d.dealer, d.countdownSeconds]),
+        );
+
+        for (const dealer of cachedDealers) {
+          const withCountdown: BloxFruitsDealerStock = {
+            ...dealer,
+            countdownSeconds: liveCountdownByDealer.get(dealer.dealer) ?? null,
+          };
           const channelId = channelIdByDealer[dealer.dealer];
-          await postStockUpdate(channelId, botToken, dealer);
+          await postStockUpdate(channelId, botToken, withCountdown);
         }
 
         await message.reply("✅ تمت إعادة نشر المخزون الحالي.");
