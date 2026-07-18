@@ -8,7 +8,26 @@ import type { BloxFruitsDealer } from "./types";
 
 const POLL_INTERVAL_MS = 60_000;
 
-let pollTimer: ReturnType<typeof setInterval> | undefined;
+// ── Concurrency guard ────────────────────────────────────────────────────────
+//
+// Root cause of duplicate posts:
+//   setInterval fires every 60 s regardless of whether the previous
+//   checkForResets has finished. When stock changes, rendering + uploading
+//   an image takes ~55 s, so the interval fires a second time while the
+//   first invocation is still partway through its dealer loop.
+//   Both calls read the DB before either one writes the new signature →
+//   both see "signature changed" → both post.
+//
+// Fix:
+//   Replace setInterval with recursive setTimeout: the next poll is only
+//   scheduled AFTER the current one fully returns.  An isPolling flag adds
+//   a second layer of protection so that even if scheduleNextPoll is somehow
+//   called twice (e.g. a future code change), the second invocation is
+//   silently dropped rather than running concurrently.
+//
+let isPolling = false;
+let scheduledPoll: ReturnType<typeof setTimeout> | undefined;
+let botStarted = false;
 
 async function checkForResets(
   botToken: string,
@@ -44,6 +63,10 @@ async function checkForResets(
     }
 
     if (existing && existing.signature === signature) {
+      logger.debug(
+        { dealer: dealer.dealer, signature },
+        "Stock signature unchanged — skipping post",
+      );
       continue;
     }
 
@@ -58,10 +81,9 @@ async function checkForResets(
       continue;
     }
 
-    // DB write — wrap separately so a failed write doesn't cause a duplicate
-    // post on the next poll. If the write fails we log and accept that the
-    // next poll will re-check; it may post again, but that is safer than
-    // crashing the process entirely.
+    // DB write — if this fails the post already happened, so the next poll
+    // will see the same "unsaved" signature and post again. That is preferable
+    // to crashing the process.
     try {
       await db
         .insert(bloxFruitsStockStateTable)
@@ -79,6 +101,43 @@ async function checkForResets(
   }
 }
 
+/**
+ * Runs one poll cycle then schedules the next one for POLL_INTERVAL_MS later.
+ * Using recursive setTimeout (not setInterval) guarantees only one cycle runs
+ * at a time: the next poll is only queued AFTER the current one finishes.
+ *
+ * The isPolling flag is a second-layer guard: if this function is ever invoked
+ * concurrently (e.g. via a code change or an unexpected path), the duplicate
+ * invocation is logged and dropped rather than racing against the active one.
+ */
+async function runPollThenScheduleNext(
+  botToken: string,
+  channelIdByDealer: Record<BloxFruitsDealer, string>,
+): Promise<void> {
+  if (isPolling) {
+    logger.warn(
+      "Poll cycle already in progress — duplicate invocation dropped. " +
+        "This should not happen; investigate if it recurs.",
+    );
+    return;
+  }
+
+  isPolling = true;
+  try {
+    await checkForResets(botToken, channelIdByDealer);
+  } finally {
+    isPolling = false;
+  }
+
+  // Schedule the next poll only after this one has fully completed.
+  // This is the key difference from setInterval: there is zero overlap
+  // between consecutive poll cycles.
+  scheduledPoll = setTimeout(
+    () => void runPollThenScheduleNext(botToken, channelIdByDealer),
+    POLL_INTERVAL_MS,
+  );
+}
+
 export function startBloxFruitsStockBot(): void {
   const botToken = process.env["DISCORD_BOT_TOKEN"];
   const normalChannelId = process.env["DISCORD_NORMAL_STOCK_CHANNEL_ID"];
@@ -87,14 +146,18 @@ export function startBloxFruitsStockBot(): void {
 
   if (!botToken || !normalChannelId || !mirageChannelId || !commandChannelId) {
     logger.warn(
-      "Blox Fruits stock bot is disabled -- missing DISCORD_BOT_TOKEN, DISCORD_NORMAL_STOCK_CHANNEL_ID, DISCORD_MIRAGE_STOCK_CHANNEL_ID, or DISCORD_STOCK_COMMAND_CHANNEL_ID",
+      "Blox Fruits stock bot is disabled -- missing DISCORD_BOT_TOKEN, " +
+        "DISCORD_NORMAL_STOCK_CHANNEL_ID, DISCORD_MIRAGE_STOCK_CHANNEL_ID, " +
+        "or DISCORD_STOCK_COMMAND_CHANNEL_ID",
     );
     return;
   }
 
-  if (pollTimer) {
+  if (botStarted) {
+    logger.warn("startBloxFruitsStockBot() called more than once — ignoring duplicate call");
     return;
   }
+  botStarted = true;
 
   const channelIdByDealer: Record<BloxFruitsDealer, string> = {
     normal: normalChannelId,
@@ -108,8 +171,7 @@ export function startBloxFruitsStockBot(): void {
     "Starting Blox Fruits stock bot",
   );
 
-  void checkForResets(botToken, channelIdByDealer);
-  pollTimer = setInterval(() => {
-    void checkForResets(botToken, channelIdByDealer);
-  }, POLL_INTERVAL_MS);
+  // Fire the first poll immediately. When it finishes it will schedule all
+  // subsequent polls via recursive setTimeout.
+  void runPollThenScheduleNext(botToken, channelIdByDealer);
 }
