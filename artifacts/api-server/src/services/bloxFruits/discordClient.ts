@@ -9,6 +9,15 @@ let readyPromise: Promise<Client> | undefined;
  * Blox Fruits bot feature (both posting stock updates and listening for the
  * !stock command need a live Gateway connection).
  *
+ * Resilience design:
+ * - Persistent `on("shardError")` and `on("error")` listeners are attached
+ *   immediately so any network blip during normal operation is logged instead
+ *   of becoming an unhandled EventEmitter error that crashes the process.
+ * - discord.js v14 reconnects the shard automatically after a shardError; we
+ *   must not destroy or re-login the client — just let it recover.
+ * - Login failures (e.g. invalid token) still reject the promise via the
+ *   `client.login().catch(reject)` path so the caller can log and skip.
+ *
  * Note: reading message content for the !stock command requires the
  * "Message Content Intent" to be enabled for this bot in the Discord
  * Developer Portal (Bot tab -> Privileged Gateway Intents), otherwise
@@ -28,6 +37,34 @@ export function getDiscordClient(botToken: string): Promise<Client> {
     partials: [Partials.Channel],
   });
 
+  // ── Persistent error handlers ──────────────────────────────────────────
+  // These must be attached BEFORE login() so they are active for the entire
+  // lifetime of the client, not just during the login phase.
+  //
+  // discord.js emits "shardError" for WebSocket-level errors throughout the
+  // connection's lifetime. Without a listener this becomes an unhandled
+  // EventEmitter error and crashes the Node.js process.
+  // discord.js will automatically attempt to reconnect the shard; we just
+  // log and let it do so.
+  client.on("shardError", (err) => {
+    logger.error(
+      { err },
+      "Discord Gateway shard error — discord.js will auto-reconnect. " +
+        "If this says 'disallowed intents', enable MESSAGE CONTENT INTENT " +
+        "in the Discord Developer Portal (Bot tab → Privileged Gateway Intents).",
+    );
+  });
+
+  client.on("error", (err) => {
+    logger.error({ err }, "Discord client error");
+  });
+
+  // Log every successful reconnection so we have an audit trail.
+  client.on("shardReady", (shardId) => {
+    logger.info({ shardId }, "Discord Gateway shard ready / reconnected");
+  });
+
+  // ── Login + ready promise ───────────────────────────────────────────────
   readyPromise = new Promise((resolve, reject) => {
     client!.once("clientReady", (readyClient) => {
       readyClient.user.setPresence({
@@ -40,30 +77,18 @@ export function getDiscordClient(botToken: string): Promise<Client> {
       );
       resolve(readyClient);
     });
-    client!.once("error", (err) => {
-      logger.error({ err }, "Discord client error");
-      reject(err);
+
+    // login() only rejects on hard failures (invalid token, network
+    // unreachable at startup). Runtime errors are handled by shardError above.
+    client!.login(botToken).catch((err: unknown) => {
+      logger.error({ err }, "Discord login failed");
+      reject(err as Error);
     });
-    // Gateway-level connection failures (e.g. a privileged intent that
-    // hasn't been enabled for this bot in the Developer Portal) surface as
-    // "shardError", not "error". Without a listener here it becomes an
-    // uncaught exception that crashes the whole server.
-    client!.once("shardError", (err) => {
-      logger.error(
-        { err },
-        "Discord Gateway shard error -- if this says 'disallowed intents', " +
-          "enable 'MESSAGE CONTENT INTENT' for this bot in the Discord " +
-          "Developer Portal (Bot tab -> Privileged Gateway Intents)",
-      );
-      reject(err);
-    });
-    client!.login(botToken).catch(reject);
   });
 
   readyPromise.catch(() => {
-    // Reset so a future call (e.g. after the user fixes portal settings and
-    // the process restarts) can retry cleanly; also prevents this rejection
-    // from being reported as unhandled.
+    // Reset so the next call can retry (e.g. after fixing a bad token and
+    // restarting). Prevents the rejection being reported as unhandled.
     readyPromise = undefined;
   });
 

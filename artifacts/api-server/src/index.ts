@@ -2,6 +2,17 @@ import app from "./app";
 import { logger } from "./lib/logger";
 import { startBloxFruitsStockBot } from "./services/bloxFruits/stockBot";
 
+// ── Global crash guards ────────────────────────────────────────────────────
+// These must be registered before any async work starts so that any exception
+// or rejection that escapes its own try/catch does not silently kill the
+// process. The bot should stay online through transient errors.
+process.on("uncaughtException", (err) => {
+  logger.error({ err }, "Uncaught exception — process continuing");
+});
+process.on("unhandledRejection", (reason) => {
+  logger.error({ reason }, "Unhandled promise rejection — process continuing");
+});
+
 const rawPort = process.env["PORT"];
 
 if (!rawPort) {

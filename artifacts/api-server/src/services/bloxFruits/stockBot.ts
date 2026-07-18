@@ -18,7 +18,7 @@ async function checkForResets(
   try {
     dealers = await fetchBloxFruitsStock();
   } catch (err) {
-    logger.error({ err }, "Failed to fetch Blox Fruits stock");
+    logger.error({ err }, "Failed to fetch Blox Fruits stock — will retry next poll");
     return;
   }
 
@@ -26,10 +26,22 @@ async function checkForResets(
     const signature = stockSignature(dealer.items);
     const channelId = channelIdByDealer[dealer.dealer];
 
-    const [existing] = await db
-      .select()
-      .from(bloxFruitsStockStateTable)
-      .where(eq(bloxFruitsStockStateTable.dealer, dealer.dealer));
+    // DB read — wrap so a transient connection error skips this dealer
+    // without crashing the process or the remaining dealers.
+    let existing: { signature: string } | undefined;
+    try {
+      const [row] = await db
+        .select()
+        .from(bloxFruitsStockStateTable)
+        .where(eq(bloxFruitsStockStateTable.dealer, dealer.dealer));
+      existing = row;
+    } catch (err) {
+      logger.error(
+        { err, dealer: dealer.dealer },
+        "DB read failed during stock check — skipping dealer this poll",
+      );
+      continue;
+    }
 
     if (existing && existing.signature === signature) {
       continue;
@@ -40,19 +52,30 @@ async function checkForResets(
     } catch (err) {
       logger.error(
         { err, dealer: dealer.dealer },
-        "Failed to post Blox Fruits stock update to Discord",
+        "Failed to post stock update to Discord — will retry next poll",
       );
-      // Don't persist the new signature -- retry next poll.
+      // Do NOT save the signature — retry next poll.
       continue;
     }
 
-    await db
-      .insert(bloxFruitsStockStateTable)
-      .values({ dealer: dealer.dealer, signature, items: dealer.items })
-      .onConflictDoUpdate({
-        target: bloxFruitsStockStateTable.dealer,
-        set: { signature, items: dealer.items },
-      });
+    // DB write — wrap separately so a failed write doesn't cause a duplicate
+    // post on the next poll. If the write fails we log and accept that the
+    // next poll will re-check; it may post again, but that is safer than
+    // crashing the process entirely.
+    try {
+      await db
+        .insert(bloxFruitsStockStateTable)
+        .values({ dealer: dealer.dealer, signature, items: dealer.items })
+        .onConflictDoUpdate({
+          target: bloxFruitsStockStateTable.dealer,
+          set: { signature, items: dealer.items },
+        });
+    } catch (err) {
+      logger.error(
+        { err, dealer: dealer.dealer },
+        "DB write failed after posting stock update — signature not saved, will retry next poll",
+      );
+    }
   }
 }
 
