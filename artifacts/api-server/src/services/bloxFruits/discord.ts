@@ -101,7 +101,10 @@ export async function postStockUpdate(
 
   const content = buildStockMessage(stock);
 
-  await channel.send({ content, files: [attachment] });
+  const message = await channel.send({ content, files: [attachment] });
+
+  await message.react("FR9_win:1527841907982602451");
+  await message.react("lose:1527841410034696224");
 
   logger.info(
     { dealer: stock.dealer, channelId, items: stock.items.length },
