@@ -59,8 +59,9 @@ function fruitRoleMentions(items: { name: string }[]): string[] {
 /**
  * Builds the message content string for a stock update post.
  *
- * Required format (always includes the reset timestamp):
- *   Normal Stock / <@&ROLE> / <t:TIMESTAMP:R>
+ * Required format:
+ *   Normal Stock / <@&ROLE>
+ *   -# Resetting in: <t:TIMESTAMP:R>
  *   -# <fruit role mentions>   ← only when matching fruits are in stock
  *
  * TIMESTAMP is the absolute Unix timestamp (seconds) of the next scheduled
@@ -71,22 +72,23 @@ function buildStockMessage(stock: BloxFruitsDealerStock): string {
   const dealerRole = `<@&${DEALER_ROLE_IDS[stock.dealer]}>`;
   const label = DEALER_LABELS[stock.dealer];
 
-  // nextResetAt is always set by the scraper using computeNextResetUnixSeconds.
-  // The type allows null only for legacy compatibility (e.g. cached DB rows
-  // written before this field existed); in practice it will always be present
-  // for live posts.
-  const timestampPart =
-    stock.nextResetAt != null ? ` / <t:${stock.nextResetAt}:R>` : "";
+  const line1 = `${label} / ${dealerRole}`;
 
-  const line1 = `${label} / ${dealerRole}${timestampPart}`;
+  // nextResetAt is always set by the scraper/command handler via
+  // computeNextResetUnixSeconds. The type allows null only for legacy
+  // compatibility; in practice it is always present for live posts.
+  const line2 =
+    stock.nextResetAt != null
+      ? `-# Resetting in: <t:${stock.nextResetAt}:R>`
+      : `-# Resetting in: unknown`;
 
   const roleMentions = fruitRoleMentions(stock.items);
   if (roleMentions.length === 0) {
-    return line1;
+    return `${line1}\n${line2}`;
   }
 
-  const line2 = `-# ${roleMentions.join(" / ")}`;
-  return `${line1}\n${line2}`;
+  const line3 = `-# ${roleMentions.join(" / ")}`;
+  return `${line1}\n${line2}\n${line3}`;
 }
 
 export async function postStockUpdate(
