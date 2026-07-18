@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 import { logger } from "../../lib/logger";
 import { lookupFruitRarity } from "./fruitRarity";
-import type { BloxFruitsDealerStock } from "./types";
+import type { BloxFruitsDealer, BloxFruitsDealerStock } from "./types";
 
 const STOCK_PAGE_URL = "https://fruityblox.com/stock";
 
@@ -13,9 +13,7 @@ const DEALER_LABELS: Record<"normal" | "mirage", string> = {
 /**
  * Blox Fruits has no official public stock API -- the dealer inventory only
  * exists inside the live Roblox game. We track it by scraping a community
- * stock-tracker page (fruityblox.com) that server-renders its stock list and
- * revalidates every ~19s (confirmed via its `cache-control: s-maxage=19`
- * response header), so this reflects the live in-game dealer stock.
+ * stock-tracker page (fruityblox.com) that server-renders its stock list.
  *
  * NOTE: an earlier revision scraped bloxfruitstradingcalculator.net, which
  * turned out to be a static WordPress page frozen since 2026-04-22 (its
@@ -27,10 +25,47 @@ const DEALER_LABELS: Record<"normal" | "mirage", string> = {
  * Rarity is not scraped from this page (it labels fruits by "type" --
  * Natural/Elemental/Beast -- not by rarity tier); it's looked up from the
  * static `fruitRarity` map instead, since rarity never changes per fruit.
+ *
+ * Reset timestamps:
+ * fruityblox.com embeds no server-side reset timestamp -- the countdown is
+ * rendered client-side in a JavaScript bundle that calculates it from the
+ * game's fixed rotation schedule.  We replicate that calculation directly:
+ * Normal resets every 4 hours at 00:00, 04:00, 08:00, 12:00, 16:00, 20:00 UTC.
+ * Mirage resets every 2 hours at every even UTC hour (00:00, 02:00, 04:00 …).
+ * Both schedules are anchored to the Unix epoch (which is a round UTC midnight),
+ * so the next reset is simply the next multiple of the interval from now.
+ * This was verified against bot post timestamps in deployment logs:
+ *   normal post at 12:05:52 UTC → preceded by the 12:00 UTC boundary ✓
+ *   previous normal post at 09:29:40 UTC → preceded by the 08:00 UTC boundary ✓
  */
-export async function fetchBloxFruitsStock(): Promise<
-  BloxFruitsDealerStock[]
-> {
+
+/** Interval in seconds for each dealer's stock rotation. */
+const RESET_INTERVAL_SECONDS: Record<BloxFruitsDealer, number> = {
+  normal: 4 * 3600,  // 14400 s — rotates every 4 hours at UTC multiples of 4
+  mirage: 2 * 3600,  // 7200 s  — rotates every 2 hours at every even UTC hour
+};
+
+/**
+ * Returns the absolute Unix timestamp (seconds) of the next scheduled stock
+ * rotation for the given dealer, calculated from the current UTC time.
+ *
+ * Uses ceiling division anchored to the Unix epoch:
+ *   next = ceil(now / interval) * interval
+ * with an edge-case guard: if now falls exactly on a boundary (i.e. the
+ * rotation is happening right now), advance to the NEXT boundary so the
+ * Discord <t:...:R> timestamp is always in the future.
+ */
+export function computeNextResetUnixSeconds(dealer: BloxFruitsDealer): number {
+  const interval = RESET_INTERVAL_SECONDS[dealer];
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const elapsed = nowSeconds % interval;          // seconds since last reset
+  const remaining = elapsed === 0               // exactly on a boundary?
+    ? interval                                  //   → full interval ahead
+    : interval - elapsed;                       //   → time until next boundary
+  return nowSeconds + remaining;
+}
+
+export async function fetchBloxFruitsStock(): Promise<BloxFruitsDealerStock[]> {
   const res = await fetch(STOCK_PAGE_URL, {
     headers: { "User-Agent": "Mozilla/5.0 (compatible; BloxFruitsStockBot/1.0)" },
   });
@@ -75,7 +110,7 @@ export async function fetchBloxFruitsStock(): Promise<
         dealer,
         label: DEALER_LABELS[dealer],
         items,
-        countdownSeconds: null,
+        nextResetAt: computeNextResetUnixSeconds(dealer),
       });
     }
   });

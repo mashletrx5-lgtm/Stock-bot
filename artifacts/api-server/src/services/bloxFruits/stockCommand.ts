@@ -3,7 +3,7 @@ import { AttachmentBuilder, type Client } from "discord.js";
 import { logger } from "../../lib/logger";
 import { getDiscordClient } from "./discordClient";
 import { STOCK_REPLY_CAPTION, postStockUpdate } from "./discord";
-import { fetchBloxFruitsStock } from "./scrapeStock";
+import { computeNextResetUnixSeconds } from "./scrapeStock";
 import { renderStockImage } from "./renderStockImage";
 import type { BloxFruitsDealer, BloxFruitsDealerStock } from "./types";
 
@@ -13,6 +13,14 @@ const REPOST_ALLOWED_USER_ID = "1272854504462618659";
 
 const DEALER_ORDER: BloxFruitsDealer[] = ["normal", "mirage"];
 
+/**
+ * Loads stock items from the DB cache and computes a fresh nextResetAt for
+ * each dealer from the known fixed rotation schedule.
+ *
+ * No live scrape is needed: the reset schedule is deterministic (Normal every
+ * 4 h, Mirage every 2 h, both UTC-aligned), so computeNextResetUnixSeconds
+ * always gives a correct future timestamp.
+ */
 async function loadCachedStock(): Promise<BloxFruitsDealerStock[]> {
   const rows = await db.select().from(bloxFruitsStockStateTable);
   const byDealer = new Map(rows.map((row) => [row.dealer, row]));
@@ -24,7 +32,9 @@ async function loadCachedStock(): Promise<BloxFruitsDealerStock[]> {
         dealer,
         label: dealer,
         items: row.items,
-        countdownSeconds: null,
+        // Compute fresh at call time — no scrape needed, no drift from live
+        // scrape latency, and always points to the correct future boundary.
+        nextResetAt: computeNextResetUnixSeconds(dealer),
       };
     },
   );
@@ -81,13 +91,9 @@ function registerListener(
           return;
         }
 
-        // Load cached items and live countdown in parallel.
-        // Items come from the DB (no new stock data fetched).
-        // Countdown comes from a live scrape so the <t:…:R> timestamp is accurate.
-        const [cachedDealers, liveStock] = await Promise.all([
-          loadCachedStock(),
-          fetchBloxFruitsStock().catch(() => [] as BloxFruitsDealerStock[]),
-        ]);
+        // Items come from DB cache. nextResetAt is computed fresh from the
+        // known schedule — no live scrape needed.
+        const cachedDealers = await loadCachedStock();
 
         if (cachedDealers.length === 0) {
           await message.reply(
@@ -96,17 +102,9 @@ function registerListener(
           return;
         }
 
-        const liveCountdownByDealer = new Map(
-          liveStock.map((d) => [d.dealer, d.countdownSeconds]),
-        );
-
         for (const dealer of cachedDealers) {
-          const withCountdown: BloxFruitsDealerStock = {
-            ...dealer,
-            countdownSeconds: liveCountdownByDealer.get(dealer.dealer) ?? null,
-          };
           const channelId = channelIdByDealer[dealer.dealer];
-          await postStockUpdate(channelId, botToken, withCountdown);
+          await postStockUpdate(channelId, botToken, dealer);
         }
 
         await message.reply("✅ تمت إعادة نشر المخزون الحالي.");

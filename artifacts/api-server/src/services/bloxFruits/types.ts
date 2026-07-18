@@ -10,5 +10,10 @@ export interface BloxFruitsDealerStock {
   dealer: BloxFruitsDealer;
   label: string;
   items: BloxFruitsStockItem[];
-  countdownSeconds: number | null;
+  /**
+   * Absolute Unix timestamp (seconds) of the next scheduled stock rotation for
+   * this dealer.  Use directly in Discord's <t:TIMESTAMP:R> format.
+   * null when the reset time is unknown.
+   */
+  nextResetAt: number | null;
 }

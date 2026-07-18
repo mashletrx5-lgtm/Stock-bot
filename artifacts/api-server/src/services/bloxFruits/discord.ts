@@ -59,17 +59,24 @@ function fruitRoleMentions(items: { name: string }[]): string[] {
 /**
  * Builds the message content string for a stock update post.
  *
- * Line 1: <Label> / <@&DEALER_ROLE> / <t:RESET_TIMESTAMP:R>
- * Line 2 (only if matching fruits): -# ( fruit mention ) Like : <@&R1> / <@&R2>
+ * Required format (always includes the reset timestamp):
+ *   Normal Stock / <@&ROLE> / <t:TIMESTAMP:R>
+ *   -# <fruit role mentions>   ← only when matching fruits are in stock
+ *
+ * TIMESTAMP is the absolute Unix timestamp (seconds) of the next scheduled
+ * stock rotation, computed from the game's known 4h/2h UTC-aligned schedule.
+ * Discord renders it as a live relative countdown ("in 3 hours 42 minutes").
  */
 function buildStockMessage(stock: BloxFruitsDealerStock): string {
   const dealerRole = `<@&${DEALER_ROLE_IDS[stock.dealer]}>`;
   const label = DEALER_LABELS[stock.dealer];
 
+  // nextResetAt is always set by the scraper using computeNextResetUnixSeconds.
+  // The type allows null only for legacy compatibility (e.g. cached DB rows
+  // written before this field existed); in practice it will always be present
+  // for live posts.
   const timestampPart =
-    stock.countdownSeconds != null
-      ? ` / <t:${Math.floor(Date.now() / 1000) + stock.countdownSeconds}:R>`
-      : "";
+    stock.nextResetAt != null ? ` / <t:${stock.nextResetAt}:R>` : "";
 
   const line1 = `${label} / ${dealerRole}${timestampPart}`;
 
