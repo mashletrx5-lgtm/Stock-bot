@@ -1,0 +1,8 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "jD2v3bVaZM7_19kzhnlnS"
+uri = "file://screenshots/stock-test-icons.png"
+type = "image"
+title = "Stock image — with fresh icons"
